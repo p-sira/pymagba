@@ -18,12 +18,6 @@ pub fn vec3_to_pyarray2<'py>(
         let arr = ndarray::Array2::<f64>::zeros((0, 3));
         return numpy::PyArray2::from_owned_array(py, arr);
     }
-    if n == 1 {
-        let v = vec3[0];
-        let arr = ndarray::arr2(&[[v.x, v.y, v.z]]);
-        return numpy::PyArray2::from_owned_array(py, arr);
-    }
-
     debug_assert_eq!(
         std::mem::size_of::<Vector3<f64>>(),
         3 * std::mem::size_of::<f64>()

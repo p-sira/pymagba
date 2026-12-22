@@ -11,12 +11,11 @@ use pyo3::prelude::*;
 const MAX_CACHE_ENTRIES: usize = 8;
 const MAX_TOTAL_FACES: usize = 200_000;
 const MAX_SINGLE_MESH_FACES: usize = 150_000;
-const MAX_FINGERPRINT_SAMPLES: usize = 64;
+const MAX_SINGLE_MESH_VERTICES: usize = 3 * MAX_SINGLE_MESH_FACES;
 
 struct MeshCacheEntry {
-    fingerprint: (u64, u64),
-    num_verts: usize,
-    num_faces: usize,
+    vertices: Box<[Vector3<f64>]>,
+    faces: Box<[[usize; 3]]>,
     trimesh: Arc<magba::base::mesh::TriMesh<f64>>,
 }
 
@@ -26,7 +25,7 @@ struct MeshCache {
 
 impl MeshCache {
     fn total_faces(&self) -> usize {
-        self.entries.iter().map(|e| e.num_faces).sum()
+        self.entries.iter().map(|e| e.faces.len()).sum()
     }
 }
 
@@ -36,74 +35,18 @@ static MESH_CACHE: std::sync::LazyLock<Mutex<MeshCache>> = std::sync::LazyLock::
     })
 });
 
-fn sample_slice<T, F>(slice: &[T], max_samples: usize, mut hash_fn: F)
-where
-    F: FnMut(&T),
-{
-    if slice.is_empty() {
-        return;
-    }
-    if slice.len() <= max_samples {
-        for item in slice {
-            hash_fn(item);
-        }
-    } else {
-        let step = slice.len() / max_samples;
-        for i in 0..max_samples {
-            hash_fn(&slice[i * step]);
-        }
-        hash_fn(&slice[slice.len() - 1]);
-    }
-}
-
-pub fn compute_mesh_fingerprint(verts: &[Vector3<f64>], faces: &[[usize; 3]]) -> (u64, u64) {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    let mut h1 = DefaultHasher::new();
-    let mut h2 = DefaultHasher::new();
-
-    // Distinct 64-bit salt constants for independence
-    0x517cc1b727220a95u64.hash(&mut h1);
-    0x9e3779b97f4a7c15u64.hash(&mut h2);
-
-    verts.len().hash(&mut h1);
-    faces.len().hash(&mut h1);
-    verts.len().hash(&mut h2);
-    faces.len().hash(&mut h2);
-
-    sample_slice(verts, MAX_FINGERPRINT_SAMPLES, |v| {
-        let bits = [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
-        bits.hash(&mut h1);
-        [bits[2], bits[1], bits[0]].hash(&mut h2);
-    });
-
-    sample_slice(faces, MAX_FINGERPRINT_SAMPLES, |f| {
-        f.hash(&mut h1);
-        [f[2], f[1], f[0]].hash(&mut h2);
-    });
-
-    (h1.finish(), h2.finish())
-}
-
 pub fn get_or_build_trimesh(
-    verts: &[Vector3<f64>],
-    faces: &[[usize; 3]],
+    verts: Vec<Vector3<f64>>,
+    faces: Vec<[usize; 3]>,
 ) -> PyResult<Arc<magba::base::mesh::TriMesh<f64>>> {
-    let fingerprint = compute_mesh_fingerprint(verts, faces);
-
     if let Ok(mut guard) = MESH_CACHE.lock() {
-        let mut match_idx = None;
-        for (i, entry) in guard.entries.iter().enumerate() {
-            if entry.fingerprint == fingerprint
-                && entry.num_verts == verts.len()
-                && entry.num_faces == faces.len()
-            {
-                match_idx = Some(i);
-                break;
-            }
-        }
-        if let Some(i) = match_idx {
+        // Sampling misses interior edits. Compare the original input before
+        // reusing a mesh, including the order of faces used by sheet currents.
+        if let Some(i) = guard.entries.iter().position(|entry| {
+            entry.vertices.len() == verts.len()
+                && entry.faces.as_ref() == faces
+                && entry.vertices.as_ref() == verts
+        }) {
             let entry = guard.entries.remove(i);
             let trimesh = Arc::clone(&entry.trimesh);
             guard.entries.insert(0, entry);
@@ -115,7 +58,7 @@ pub fn get_or_build_trimesh(
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:?}", e)))?;
     let trimesh_arc = Arc::new(trimesh);
 
-    if faces.len() <= MAX_SINGLE_MESH_FACES {
+    if faces.len() <= MAX_SINGLE_MESH_FACES && verts.len() <= MAX_SINGLE_MESH_VERTICES {
         if let Ok(mut guard) = MESH_CACHE.lock() {
             while !guard.entries.is_empty()
                 && (guard.entries.len() >= MAX_CACHE_ENTRIES
@@ -126,9 +69,8 @@ pub fn get_or_build_trimesh(
             guard.entries.insert(
                 0,
                 MeshCacheEntry {
-                    fingerprint,
-                    num_verts: verts.len(),
-                    num_faces: faces.len(),
+                    vertices: verts.into_boxed_slice(),
+                    faces: faces.into_boxed_slice(),
                     trimesh: Arc::clone(&trimesh_arc),
                 },
             );
@@ -154,35 +96,26 @@ mod tests {
     }
 
     #[test]
-    fn test_fingerprint_sensitivity() {
-        let (v1, f1) = valid_tetrahedron(0.0);
-        let (v2, f2) = valid_tetrahedron(0.1);
-        let fp1 = compute_mesh_fingerprint(&v1, &f1);
-        let fp2 = compute_mesh_fingerprint(&v2, &f2);
-        assert_ne!(fp1, fp2);
-        assert_eq!(fp1, compute_mesh_fingerprint(&v1, &f1));
-    }
-
-    #[test]
-    fn test_sample_slice() {
-        let mut sampled = Vec::new();
-        let items: Vec<usize> = (0..10).collect();
-        sample_slice(&items, 64, |&x| sampled.push(x));
-        assert_eq!(sampled, items);
-
-        sampled.clear();
-        let items_large: Vec<usize> = (0..1000).collect();
-        sample_slice(&items_large, 10, |&x| sampled.push(x));
-        assert_eq!(sampled.len(), 11); // 10 step samples + 1 end sample
-        assert_eq!(sampled[0], 0);
-        assert_eq!(*sampled.last().unwrap(), 999);
+    fn interior_vertex_edit_invalidates_large_mesh() {
+        let mut vertices = Vec::new();
+        let mut faces = Vec::new();
+        for i in 0..33 {
+            let (v, f) = valid_tetrahedron(10.0 * i as f64);
+            let offset = vertices.len();
+            vertices.extend(v);
+            faces.extend(f.into_iter().map(|face| face.map(|idx| idx + offset)));
+        }
+        let first = get_or_build_trimesh(vertices.clone(), faces.clone()).unwrap();
+        vertices[1].x += 0.1;
+        let edited = get_or_build_trimesh(vertices, faces).unwrap();
+        assert!(!Arc::ptr_eq(&first, &edited));
     }
 
     #[test]
     fn test_cache_hit_returns_same_arc() {
         let (v, f) = valid_tetrahedron(5.0);
-        let arc1 = get_or_build_trimesh(&v, &f).expect("failed to build trimesh");
-        let arc2 = get_or_build_trimesh(&v, &f).expect("failed to hit cache");
+        let arc1 = get_or_build_trimesh(v.clone(), f.clone()).expect("failed to build trimesh");
+        let arc2 = get_or_build_trimesh(v, f).expect("failed to hit cache");
         assert!(Arc::ptr_eq(&arc1, &arc2));
     }
 }

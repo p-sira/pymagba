@@ -45,13 +45,7 @@ impl MeshMagnet {
         let rot = try_into_quat!(orientation);
         let pol = try_into_slice_or!(polarization, [0.0, 0.0, 1.0]);
 
-        let verts = vertices
-            .map(|pts| {
-                pts.iter()
-                    .map(|p| Vector3::new(p.x, p.y, p.z))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let verts = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
         let vertices_arr = verts.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>();
 
@@ -145,23 +139,20 @@ impl MeshMagnet {
         extract_states!(state, [position;3, orientation;4, polarization;3]);
 
         let verts: PointsLike<'_> = get_state_item!(state, "vertices", PointsLike<'_>)?;
-        let v = verts
-            .iter()
-            .map(|p| Vector3::new(p.x, p.y, p.z))
-            .collect::<Vec<_>>();
+        let v = verts.into_vectors();
 
         let f: FacesLike = get_state_item!(state, "faces", FacesLike)?;
 
         let f_clone = f.0.clone();
+        let vertices_arr = v.iter().map(|p| [p.x, p.y, p.z]).collect();
         let rot = crate::base::validate_and_normalize_quaternion(orientation)?;
         let (new_inner, vertices_arr, faces_arr) =
             catch_unwind_to_pyerr(move || -> PyResult<_> {
-                let mut inner =
-                    MagbaMeshMagnet::from_vertices_and_faces(v.clone(), f.0, polarization)
-                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:?}", e)))?;
+                let mut inner = MagbaMeshMagnet::from_vertices_and_faces(v, f.0, polarization)
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:?}", e)))?;
                 inner.set_position(Vector3::from(position));
                 inner.set_orientation(rot);
-                let vertices_arr = v.iter().map(|p| [p.x, p.y, p.z]).collect();
+
                 Ok((inner, vertices_arr, f_clone))
             })??;
 

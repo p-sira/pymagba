@@ -88,6 +88,7 @@ pub fn cylinder_B<'py>(
         ));
     }
 
+    let points = points.as_slice();
     let n = points.len();
 
     // Map options to defaults
@@ -105,7 +106,7 @@ pub fn cylinder_B<'py>(
         n,
         crate::execution::CYLINDER_THRESHOLD,
         magba::fields::cylinder_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -142,6 +143,7 @@ pub fn dipole_B<'py>(
     orientation: Option<PyRotation>,
     moment: Option<ArrayLike3>,
 ) -> Bound<'py, numpy::PyArray2<f64>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -156,13 +158,7 @@ pub fn dipole_B<'py>(
         py,
         n,
         crate::execution::DIPOLE_THRESHOLD,
-        magba::fields::dipole_B_batch(
-            points.as_slice(),
-            pos.into(),
-            rot,
-            m.into(),
-            results.as_mut_slice(),
-        )
+        magba::fields::dipole_B_batch(points, pos.into(), rot, m.into(), results.as_mut_slice(),)
     );
 
     vec3_to_pyarray2(py, results)
@@ -202,6 +198,7 @@ pub fn cuboid_B<'py>(
         ));
     }
 
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -217,7 +214,7 @@ pub fn cuboid_B<'py>(
         n,
         crate::execution::CUBOID_THRESHOLD,
         magba::fields::cuboid_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -262,6 +259,7 @@ pub fn sphere_B<'py>(
         ));
     }
 
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -277,7 +275,7 @@ pub fn sphere_B<'py>(
         n,
         crate::execution::SPHERE_THRESHOLD,
         magba::fields::sphere_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -322,6 +320,7 @@ pub fn circular_B<'py>(
         ));
     }
 
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -336,7 +335,7 @@ pub fn circular_B<'py>(
         n,
         crate::execution::CIRCULAR_THRESHOLD,
         magba::fields::circular_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             diameter,
@@ -374,6 +373,7 @@ pub fn triangle_B<'py>(
     polarization: Option<ArrayLike3>,
     vertices: Option<[[f64; 3]; 3]>,
 ) -> Bound<'py, numpy::PyArray2<f64>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -395,7 +395,7 @@ pub fn triangle_B<'py>(
         n,
         crate::execution::TRIANGLE_THRESHOLD,
         magba::fields::triangle_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -433,6 +433,7 @@ pub fn tetrahedron_B<'py>(
     polarization: Option<ArrayLike3>,
     vertices: Option<[[f64; 3]; 4]>,
 ) -> Bound<'py, numpy::PyArray2<f64>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -460,7 +461,7 @@ pub fn tetrahedron_B<'py>(
         n,
         crate::execution::TETRAHEDRON_THRESHOLD,
         magba::fields::tetrahedron_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -500,6 +501,7 @@ pub fn mesh_B<'py>(
     vertices: Option<PointsLike<'py>>,
     faces: Option<FacesLike>,
 ) -> PyResult<Bound<'py, numpy::PyArray2<f64>>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -508,17 +510,11 @@ pub fn mesh_B<'py>(
         .unwrap_or_else(nalgebra::UnitQuaternion::identity);
     let pol = try_into_slice_or!(polarization, [0.0, 0.0, 1.0]);
 
-    let verts = vertices
-        .map(|pts| {
-            pts.iter()
-                .map(|p| Vector3::new(p.x, p.y, p.z))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let verts = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
     let f = faces.map(|fs| fs.0).unwrap_or_default();
 
-    let trimesh = crate::base::mesh::get_or_build_trimesh(&verts, &f)?;
+    let trimesh = crate::base::mesh::get_or_build_trimesh(verts, f)?;
 
     let mut results: Vec<Vector3<f64>> = vec![Vector3::zeros(); n];
 
@@ -527,7 +523,7 @@ pub fn mesh_B<'py>(
         n,
         crate::execution::MESH_THRESHOLD,
         magba::fields::mesh_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             pol.into(),
@@ -550,6 +546,7 @@ pub fn path_current_B<'py>(
     current: f64,
     vertices: Option<PointsLike<'py>>,
 ) -> Bound<'py, numpy::PyArray2<f64>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -557,13 +554,7 @@ pub fn path_current_B<'py>(
         .map(|rot| rot.0)
         .unwrap_or_else(nalgebra::UnitQuaternion::identity);
 
-    let verts = vertices
-        .map(|pts| {
-            pts.iter()
-                .map(|p| Vector3::new(p.x, p.y, p.z))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let verts = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
     let mut results: Vec<Vector3<f64>> = vec![Vector3::zeros(); n];
 
@@ -572,7 +563,7 @@ pub fn path_current_B<'py>(
         n,
         crate::execution::PATH_THRESHOLD,
         magba::fields::path_current_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             current,
@@ -595,6 +586,7 @@ pub fn triangle_current_B<'py>(
     current_density: Option<ArrayLike3>,
     vertices: Option<[[f64; 3]; 3]>,
 ) -> Bound<'py, numpy::PyArray2<f64>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -616,7 +608,7 @@ pub fn triangle_current_B<'py>(
         n,
         crate::execution::TRIANGLE_CURRENT_THRESHOLD,
         magba::fields::triangle_current_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             j.into(),
@@ -640,6 +632,7 @@ pub fn sheet_current_B<'py>(
     vertices: Option<PointsLike<'py>>,
     faces: Option<FacesLike>,
 ) -> PyResult<Bound<'py, numpy::PyArray2<f64>>> {
+    let points = points.as_slice();
     let n = points.len();
 
     let pos = try_into_slice!(position);
@@ -647,13 +640,7 @@ pub fn sheet_current_B<'py>(
         .map(|rot| rot.0)
         .unwrap_or_else(nalgebra::UnitQuaternion::identity);
 
-    let verts = vertices
-        .map(|pts| {
-            pts.iter()
-                .map(|p| Vector3::new(p.x, p.y, p.z))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let verts = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
     let f = faces.map(|fs| fs.0).unwrap_or_default();
     let num_faces = f.len();
@@ -667,14 +654,12 @@ pub fn sheet_current_B<'py>(
                     num_faces
                 )));
             }
-            pts.iter()
-                .map(|p| Vector3::new(p.x, p.y, p.z))
-                .collect::<Vec<_>>()
+            pts.into_vectors()
         }
         None => vec![Vector3::zeros(); num_faces],
     };
 
-    let trimesh = crate::base::mesh::get_or_build_trimesh(&verts, &f)?;
+    let trimesh = crate::base::mesh::get_or_build_trimesh(verts, f)?;
 
     let mut results: Vec<Vector3<f64>> = vec![Vector3::zeros(); n];
 
@@ -683,7 +668,7 @@ pub fn sheet_current_B<'py>(
         n,
         crate::execution::SHEET_THRESHOLD,
         magba::fields::sheet_current_B_batch(
-            points.as_slice(),
+            points,
             pos.into(),
             rot,
             &j,

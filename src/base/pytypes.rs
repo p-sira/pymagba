@@ -85,7 +85,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ArrayLike3 {
 
 /// Internal storage for extracted points to avoid unnecessary heap allocations.
 pub enum PointsStorage<'a> {
-    Borrowed(&'a [nalgebra::Point3<f64>]),
+    Borrowed(PyReadonlyArray2<'a, f64>),
     Single([nalgebra::Point3<f64>; 1]),
     Owned(Vec<nalgebra::Point3<f64>>),
 }
@@ -102,14 +102,53 @@ impl<'a> std::ops::Deref for PointsLike<'a> {
 
     fn deref(&self) -> &Self::Target {
         match &self.0 {
-            PointsStorage::Borrowed(s) => s,
+            PointsStorage::Borrowed(array) => {
+                // Extraction checked C layout and three columns. Keep the NumPy
+                // borrow alive for the entire lifetime of the returned slice.
+                let data = array.as_slice().expect("contiguous point array");
+                unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), data.len() / 3) }
+            }
             PointsStorage::Single(s) => s.as_slice(),
             PointsStorage::Owned(v) => v.as_slice(),
         }
     }
 }
 
+// Keep at most one conversion buffer per calling thread. Taking ownership
+// lets nested calls and multiple geometry arguments use independent storage.
+type Points = Vec<nalgebra::Point3<f64>>;
+thread_local! {
+    static SPARE_POINTS: std::cell::Cell<Points> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+fn point_buffer(n: usize) -> Points {
+    let mut points = SPARE_POINTS.take();
+    points.reserve(n);
+    points
+}
+
+impl Drop for PointsLike<'_> {
+    fn drop(&mut self) {
+        if let PointsStorage::Owned(points) = &mut self.0 {
+            const MAX_BYTES: usize = 4 * 1024 * 1024;
+            if points.capacity() > 0
+                && points.capacity() <= MAX_BYTES / size_of::<nalgebra::Point3<f64>>()
+            {
+                points.clear();
+                SPARE_POINTS.set(std::mem::take(points));
+            }
+        }
+    }
+}
+
 impl<'a> PointsLike<'a> {
+    pub fn into_vectors(mut self) -> Vec<nalgebra::Vector3<f64>> {
+        match &mut self.0 {
+            PointsStorage::Owned(v) => std::mem::take(v).into_iter().map(|p| p.coords).collect(),
+            _ => self.iter().map(|p| p.coords).collect(),
+        }
+    }
+
     pub fn as_slice(&self) -> &[nalgebra::Point3<f64>] {
         self
     }
@@ -140,16 +179,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PointsLike<'py> {
 
             if shape[1] == 3 {
                 let n = shape[0];
-                if let Some(slice) = view.as_slice() {
-                    let pt_slice = unsafe {
-                        std::slice::from_raw_parts(
-                            slice.as_ptr() as *const nalgebra::Point3<f64>,
-                            n,
-                        )
-                    };
-                    return Ok(PointsLike(PointsStorage::Borrowed(pt_slice)));
+                if view.is_standard_layout() {
+                    return Ok(PointsLike(PointsStorage::Borrowed(arr2)));
                 } else {
-                    let mut pts = Vec::with_capacity(n);
+                    let mut pts = point_buffer(n);
                     for i in 0..n {
                         pts.push(nalgebra::Point3::new(
                             view[[i, 0]],
@@ -179,7 +212,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PointsLike<'py> {
 
             if shape[1] == 3 {
                 let n = shape[0];
-                let mut pts = Vec::with_capacity(n);
+                let mut pts = point_buffer(n);
                 if let Some(slice) = view.as_slice() {
                     for &[x, y, z] in slice.as_chunks::<3>().0 {
                         pts.push(nalgebra::Point3::new(x as f64, y as f64, z as f64));
@@ -210,7 +243,18 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PointsLike<'py> {
         }
 
         // 5. Native Python lists of lists: [[x, y, z], ...]
-        if let Ok(list_2d) = ob.extract::<Vec<[f64; 3]>>() {
+        if let Ok(rows) = ob.cast_exact::<PyList>() {
+            let mut points = point_buffer(rows.len());
+            for row in rows.iter() {
+                let Ok(coords) = row.extract::<[f64; 3]>() else {
+                    break;
+                };
+                points.push(nalgebra::Point3::from(coords));
+            }
+            if points.len() == rows.len() {
+                return Ok(PointsLike(PointsStorage::Owned(points)));
+            }
+        } else if let Ok(list_2d) = ob.extract::<Vec<[f64; 3]>>() {
             let pts = list_2d
                 .into_iter()
                 .map(|p| nalgebra::Point3::new(p[0], p[1], p[2]))

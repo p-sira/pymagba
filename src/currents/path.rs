@@ -18,7 +18,6 @@ use crate::{
     util::catch_unwind_to_pyerr,
 };
 use nalgebra::Vector3;
-use numpy::PyArrayMethods;
 
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass(module = "pymagba.pymagba_binding", subclass, from_py_object)]
@@ -41,9 +40,7 @@ impl PathCurrent {
     ) -> PyResult<Self> {
         let pos = try_into_slice!(position);
         let rot = try_into_quat!(orientation);
-        let v = vertices
-            .map(|v| v.iter().map(|p| Vector3::new(p.x, p.y, p.z)).collect())
-            .unwrap_or_default();
+        let v = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
         catch_unwind_to_pyerr(move || Self {
             geometry_revision: 0,
@@ -63,23 +60,12 @@ impl PathCurrent {
 
     #[getter]
     fn vertices<'py>(&self, py: Python<'py>) -> Bound<'py, numpy::PyArray2<f64>> {
-        let data: Vec<[f64; 3]> = self
-            .inner
-            .vertices()
-            .iter()
-            .map(|v| [v.x, v.y, v.z])
-            .collect();
-        let flat_data: Vec<f64> = data.into_iter().flatten().collect();
-        let array = numpy::PyArray1::from_vec(py, flat_data);
-        array.reshape([self.inner.vertices().len(), 3]).unwrap()
+        crate::util::vec3_to_pyarray2(py, self.inner.vertices().to_vec())
     }
 
     #[setter]
     fn set_vertices(&mut self, vertices: PointsLike<'_>) -> PyResult<()> {
-        let v: Vec<Vector3<f64>> = vertices
-            .iter()
-            .map(|p| Vector3::new(p.x, p.y, p.z))
-            .collect();
+        let v: Vec<Vector3<f64>> = vertices.into_vectors();
         catch_unwind_to_pyerr(std::panic::AssertUnwindSafe(move || {
             self.inner.set_vertices(v);
             self.geometry_revision = self.geometry_revision.wrapping_add(1);

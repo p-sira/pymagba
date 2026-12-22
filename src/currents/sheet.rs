@@ -44,13 +44,7 @@ impl SheetCurrent {
         let pos = try_into_slice!(position);
         let rot = try_into_quat!(orientation);
 
-        let verts = vertices
-            .map(|pts| {
-                pts.iter()
-                    .map(|p| Vector3::new(p.x, p.y, p.z))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let verts = vertices.map(PointsLike::into_vectors).unwrap_or_default();
 
         let vertices_arr = verts.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>();
 
@@ -66,9 +60,7 @@ impl SheetCurrent {
                         num_faces
                     )));
                 }
-                pts.iter()
-                    .map(|p| Vector3::new(p.x, p.y, p.z))
-                    .collect::<Vec<_>>()
+                pts.into_vectors()
             }
             None => vec![Vector3::zeros(); num_faces],
         };
@@ -172,16 +164,10 @@ impl SheetCurrent {
 
         let current_densities: PointsLike<'_> =
             get_state_item!(state, "current_densities", PointsLike<'_>)?;
-        let cd = current_densities
-            .iter()
-            .map(|p| Vector3::new(p.x, p.y, p.z))
-            .collect::<Vec<_>>();
+        let cd = current_densities.into_vectors();
 
         let verts: PointsLike<'_> = get_state_item!(state, "vertices", PointsLike<'_>)?;
-        let v = verts
-            .iter()
-            .map(|p| Vector3::new(p.x, p.y, p.z))
-            .collect::<Vec<_>>();
+        let v = verts.into_vectors();
 
         let f: FacesLike = get_state_item!(state, "faces", FacesLike)?;
         if cd.len() != f.0.len() {
@@ -193,14 +179,15 @@ impl SheetCurrent {
         }
 
         let f_clone = f.0.clone();
+        let vertices_arr = v.iter().map(|p| [p.x, p.y, p.z]).collect();
         let rot = crate::base::validate_and_normalize_quaternion(orientation)?;
         let (new_inner, vertices_arr, faces_arr) =
             catch_unwind_to_pyerr(move || -> PyResult<_> {
-                let mut inner = MagbaSheetCurrent::from_vertices_and_faces(v.clone(), f.0, cd)
+                let mut inner = MagbaSheetCurrent::from_vertices_and_faces(v, f.0, cd)
                     .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:?}", e)))?;
                 inner.set_position(Vector3::from(position));
                 inner.set_orientation(rot);
-                let vertices_arr = v.iter().map(|p| [p.x, p.y, p.z]).collect();
+
                 Ok((inner, vertices_arr, f_clone))
             })??;
 
