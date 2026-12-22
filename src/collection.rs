@@ -54,7 +54,16 @@ fn check_cycle_containment(
     Ok(false)
 }
 
+// A fresh revision survives cache eviction (append, state restoration) and
+// lets parents validate the snapshot without traversing its children again.
+fn next_revision() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct CachedAssembly {
+    revision: usize,
     parent_pose: magba::base::Pose<f64>,
     child_fingerprints: Vec<u64>,
     assembly: std::sync::Arc<SourceAssembly<f64>>,
@@ -77,7 +86,7 @@ impl SourceCollection {
     pub(crate) fn get_or_sync_assembly(
         &self,
         py: Python<'_>,
-    ) -> PyResult<std::sync::Arc<SourceAssembly<f64>>> {
+    ) -> PyResult<(std::sync::Arc<SourceAssembly<f64>>, usize)> {
         use magba::base::Transform;
 
         let mut guard = self.cached.lock().unwrap();
@@ -87,20 +96,18 @@ impl SourceCollection {
                 let mut all_match = true;
                 for (src, &expected_fp) in self.sources.iter().zip(&c.child_fingerprints) {
                     let s_ref = SourceRef::try_extract_with_py(src, py)?;
-                    if s_ref.state_fingerprint(py) != expected_fp {
+                    if s_ref.state_fingerprint() != expected_fp {
                         all_match = false;
                         break;
                     }
                 }
                 if all_match {
-                    if poses_equal(&c.parent_pose, &self.inner) {
-                        return Ok(c.assembly.clone());
-                    } else {
-                        let assembly_mut = std::sync::Arc::make_mut(&mut c.assembly);
-                        assembly_mut.set_pose(self.inner);
+                    if !poses_equal(&c.parent_pose, &self.inner) {
+                        std::sync::Arc::make_mut(&mut c.assembly).set_pose(self.inner);
                         c.parent_pose = self.inner;
-                        return Ok(c.assembly.clone());
+                        c.revision = next_revision();
                     }
+                    return Ok((c.assembly.clone(), c.revision));
                 }
             }
         }
@@ -110,7 +117,7 @@ impl SourceCollection {
         let mut fingerprints = Vec::with_capacity(self.sources.len());
         for (src, local_offset) in self.sources.iter().zip(&self.local_offsets) {
             let s_ref = SourceRef::try_extract_with_py(src, py)?;
-            fingerprints.push(s_ref.state_fingerprint(py));
+            fingerprints.push(s_ref.state_fingerprint());
             let mut comp = s_ref.into_component();
             let eff_iso = self.inner.as_isometry() * local_offset;
             comp.set_pose(eff_iso.into());
@@ -123,18 +130,15 @@ impl SourceCollection {
             components,
         ));
 
+        let revision = next_revision();
         *guard = Some(CachedAssembly {
+            revision,
             parent_pose: self.inner,
             child_fingerprints: fingerprints,
             assembly: assembly.clone(),
         });
 
-        Ok(assembly)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn sync_assembly(&self, py: Python<'_>) -> PyResult<SourceAssembly<f64>> {
-        self.get_or_sync_assembly(py).map(|a| (*a).clone())
+        Ok((assembly, revision))
     }
 }
 
@@ -223,7 +227,7 @@ impl SourceCollection {
         points: crate::base::PointsLike<'py>,
     ) -> PyResult<pyo3::Bound<'py, numpy::PyArray2<f64>>> {
         use magba::base::Source;
-        let assembly = self.get_or_sync_assembly(py)?;
+        let (assembly, _) = self.get_or_sync_assembly(py)?;
         let pts = points.as_slice();
         let detach = crate::execution::should_detach(pts.len() > 1);
 
