@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## 0.7.1
+
+This version corresponds to Magba v0.7.4.
+
+### Bug Fixes
+
+- Invalidate cached source collections after interior path vertex edits and same-size mesh or sheet geometry replacements. [[#59](https://github.com/p-sira/pymagba/pull/59)]
+- Compare complete vertex and face data before reusing geometry in `mesh_B` and `sheet_current_B`. [[#60](https://github.com/p-sira/pymagba/pull/60)]
+
+### Performance Improvements
+
+- Reuse synchronized collection revisions to avoid repeated descendant traversal and streamline source and observer type dispatch. [[#59](https://github.com/p-sira/pymagba/pull/59)]
+- Reuse point conversion buffers and reduce geometry copies and single-point result allocations. [[#60](https://github.com/p-sira/pymagba/pull/60)]
+- Reuse field buffers across source collection children through the vendored Magba update. [[#61](https://github.com/p-sira/pymagba/pull/61)]
+
 ## 0.7.0
 
 This version corresponds to Magba v0.7.3.
