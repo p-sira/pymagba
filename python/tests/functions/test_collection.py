@@ -384,3 +384,46 @@ def test_collection_gc_cyclic_collection():
     gc.collect()
     assert ocol_ref() is None, "ObserverCollection cycle was not collected by GC"
     assert sensor_ref() is None, "Sensor cycle was not collected by GC"
+
+
+def test_nested_collection_tracks_interior_path_edits():
+    from pymagba.currents import PathCurrent
+
+    path = PathCurrent(vertices=[[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    child = SourceCollection([path])
+    parent = SourceCollection([child])
+    point = [1, 2, 3]
+    before = parent.compute_B(point)
+    path.vertices = [[0, 0, 0], [0, 1, 0], [1, 1, 0]]
+    expected = path.compute_B(point)
+    assert not np.array_equal(before, expected)
+    np.testing.assert_array_equal(parent.compute_B(point), expected)
+    child.append(path)
+    np.testing.assert_array_equal(parent.compute_B(point), 2 * expected)
+
+
+@pytest.mark.parametrize("sheet", [False, True])
+def test_collection_tracks_same_size_geometry_restore(sheet):
+    from pymagba.currents import SheetCurrent
+    from pymagba.magnets import MeshMagnet
+
+    vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    faces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]]
+    if sheet:
+        source = SheetCurrent(
+            vertices=vertices, faces=faces, current_densities=[[1, 0, 0]] * 4
+        )
+    else:
+        source = MeshMagnet(vertices=vertices, faces=faces)
+    collection = SourceCollection([source])
+    point = [1, 2, 3]
+    before = collection.compute_B(point)
+    state = source.__getstate__()
+    if sheet:
+        state["current_densities"] = [[0, 2, 0]] * 4
+    else:
+        state["vertices"] = np.array(vertices) * 2
+    source.__setstate__(state)
+    expected = source.compute_B(point)
+    assert not np.array_equal(before, expected)
+    np.testing.assert_array_equal(collection.compute_B(point), expected)

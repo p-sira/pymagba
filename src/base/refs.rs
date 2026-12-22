@@ -112,6 +112,7 @@ pub enum SourceRef<'py> {
     Collection(
         PyRef<'py, crate::SourceCollection>,
         std::sync::Arc<SourceAssembly<f64>>,
+        usize,
     ),
 }
 
@@ -128,10 +129,10 @@ fn hash_pose<H: std::hash::Hasher>(pose: &magba::base::Pose<f64>, hasher: &mut H
 impl<'py> SourceRef<'py> {
     pub fn try_extract(obj: &Bound<'py, PyAny>) -> PyResult<Self> {
         let py = obj.py();
-        if obj.is_exact_instance_of::<crate::SourceCollection>() {
+        if obj.is_instance_of::<crate::SourceCollection>() {
             let col = obj.extract::<PyRef<'py, crate::SourceCollection>>()?;
-            let assembly = col.get_or_sync_assembly(py)?;
-            return Ok(SourceRef::Collection(col, assembly));
+            let (assembly, revision) = col.get_or_sync_assembly(py)?;
+            return Ok(SourceRef::Collection(col, assembly, revision));
         }
         super::try_extract!(
             obj,
@@ -147,10 +148,6 @@ impl<'py> SourceRef<'py> {
             TriangleCurrent => crate::currents::TriangleCurrent,
             SheetCurrent => crate::currents::SheetCurrent,
         );
-        if let Ok(col) = obj.extract::<PyRef<'py, crate::SourceCollection>>() {
-            let assembly = col.get_or_sync_assembly(py)?;
-            return Ok(SourceRef::Collection(col, assembly));
-        }
         Err(pyo3::exceptions::PyTypeError::new_err(
             "source must be a valid Magnet, Current, or SourceCollection",
         ))
@@ -174,11 +171,11 @@ impl<'py> SourceRef<'py> {
             SourceRef::PathCurrent(m) => *m.inner.pose(),
             SourceRef::TriangleCurrent(m) => *m.inner.pose(),
             SourceRef::SheetCurrent(m) => *m.inner.pose(),
-            SourceRef::Collection(col, _) => col.inner,
+            SourceRef::Collection(col, ..) => col.inner,
         }
     }
 
-    pub fn state_fingerprint(&self, py: Python<'_>) -> u64 {
+    pub fn state_fingerprint(&self) -> u64 {
         use magba::base::Transform;
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -247,8 +244,7 @@ impl<'py> SourceRef<'py> {
                 for &c in m.inner.polarization().as_slice() {
                     c.to_bits().hash(&mut hasher);
                 }
-                m._vertices.len().hash(&mut hasher);
-                m._faces.len().hash(&mut hasher);
+                m.geometry_revision.hash(&mut hasher);
             }
             SourceRef::CircularCurrent(m) => {
                 7u8.hash(&mut hasher);
@@ -260,17 +256,7 @@ impl<'py> SourceRef<'py> {
                 8u8.hash(&mut hasher);
                 hash_pose(m.inner.pose(), &mut hasher);
                 m.inner.current().to_bits().hash(&mut hasher);
-                m.inner.vertices().len().hash(&mut hasher);
-                if let Some(first) = m.inner.vertices().first() {
-                    for &c in first.as_slice() {
-                        c.to_bits().hash(&mut hasher);
-                    }
-                }
-                if let Some(last) = m.inner.vertices().last() {
-                    for &c in last.as_slice() {
-                        c.to_bits().hash(&mut hasher);
-                    }
-                }
+                m.geometry_revision.hash(&mut hasher);
             }
             SourceRef::TriangleCurrent(m) => {
                 9u8.hash(&mut hasher);
@@ -287,20 +273,9 @@ impl<'py> SourceRef<'py> {
             SourceRef::SheetCurrent(m) => {
                 10u8.hash(&mut hasher);
                 hash_pose(m.inner.pose(), &mut hasher);
-                m.inner.current_densities().len().hash(&mut hasher);
-                m._vertices.len().hash(&mut hasher);
-                m._faces.len().hash(&mut hasher);
+                m.geometry_revision.hash(&mut hasher);
             }
-            SourceRef::Collection(col, _) => {
-                11u8.hash(&mut hasher);
-                hash_pose(&col.inner, &mut hasher);
-                col.sources.len().hash(&mut hasher);
-                for child in &col.sources {
-                    if let Ok(child_ref) = SourceRef::try_extract_with_py(child, py) {
-                        child_ref.state_fingerprint(py).hash(&mut hasher);
-                    }
-                }
-            }
+            SourceRef::Collection(_, _, revision) => return *revision as u64,
         }
         hasher.finish()
     }
@@ -318,7 +293,7 @@ impl<'py> SourceRef<'py> {
             SourceRef::PathCurrent(m) => m.inner.clone().into(),
             SourceRef::TriangleCurrent(m) => m.inner.clone().into(),
             SourceRef::SheetCurrent(m) => m.inner.clone().into(),
-            SourceRef::Collection(_, assembly) => SourceComponent::Assembly((*assembly).clone()),
+            SourceRef::Collection(_, assembly, _) => SourceComponent::Assembly((*assembly).clone()),
         }
     }
 
@@ -335,7 +310,7 @@ impl<'py> SourceRef<'py> {
             SourceRef::PathCurrent(m) => &m.inner,
             SourceRef::TriangleCurrent(m) => &m.inner,
             SourceRef::SheetCurrent(m) => &m.inner,
-            SourceRef::Collection(_, assembly) => assembly.as_ref(),
+            SourceRef::Collection(_, assembly, _) => assembly.as_ref(),
         }
     }
 }

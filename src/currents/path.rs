@@ -24,6 +24,7 @@ use numpy::PyArrayMethods;
 #[pyclass(module = "pymagba.pymagba_binding", subclass, from_py_object)]
 #[derive(Clone)]
 pub struct PathCurrent {
+    pub(crate) geometry_revision: u64,
     pub(crate) inner: MagbaPathCurrent<f64>,
 }
 
@@ -45,6 +46,7 @@ impl PathCurrent {
             .unwrap_or_default();
 
         catch_unwind_to_pyerr(move || Self {
+            geometry_revision: 0,
             inner: MagbaPathCurrent::new(pos, rot, current, v),
         })
     }
@@ -80,6 +82,7 @@ impl PathCurrent {
             .collect();
         catch_unwind_to_pyerr(std::panic::AssertUnwindSafe(move || {
             self.inner.set_vertices(v);
+            self.geometry_revision = self.geometry_revision.wrapping_add(1);
         }))
     }
 
@@ -114,6 +117,7 @@ impl PathCurrent {
         let new_inner =
             catch_unwind_to_pyerr(move || MagbaPathCurrent::new(position, rot, current, vertices))?;
         self.inner = new_inner;
+        self.geometry_revision = self.geometry_revision.wrapping_add(1);
         Ok(())
     }
 }

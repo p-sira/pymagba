@@ -23,6 +23,7 @@ use crate::{
 #[pyclass(module = "pymagba.pymagba_binding", subclass, from_py_object)]
 #[derive(Clone)]
 pub struct MeshMagnet {
+    pub(crate) geometry_revision: u64,
     pub(crate) inner: MagbaMeshMagnet<f64>,
     pub(crate) _vertices: Vec<[f64; 3]>,
     pub(crate) _faces: Vec<[usize; 3]>,
@@ -62,6 +63,7 @@ impl MeshMagnet {
             inner.set_position(Vector3::from(pos));
             inner.set_orientation(rot);
             Ok(Self {
+                geometry_revision: 0,
                 inner,
                 _vertices: vertices_arr,
                 _faces: f,
@@ -164,6 +166,7 @@ impl MeshMagnet {
             })??;
 
         self.inner = new_inner;
+        self.geometry_revision = self.geometry_revision.wrapping_add(1);
         self._vertices = vertices_arr;
         self._faces = faces_arr;
         Ok(())
