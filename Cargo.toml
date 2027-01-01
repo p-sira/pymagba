@@ -1,6 +1,6 @@
 [package]
 name = "pymagba_binding"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 authors = ["Sira Pornsiriprasert <code@psira.me>"]
 description = "Rust-to-Python binding for PyMagba"
@@ -21,7 +21,7 @@ name = "stub_gen"
 path = "src/bin/stub_gen.rs"
 
 [dependencies]
-magba = { version = "=0.7.3", path = "vendor/magba" }
+magba = { version = "=0.7.4", path = "vendor/magba" }
 nalgebra = "0.34.1"
 ndarray = "0.17.2"
 numpy = "0.29.0"
